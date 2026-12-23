@@ -1,0 +1,26 @@
+[project]
+name = "ymd"
+version = "0.2.0"
+description = "YouTube Music downloader and music-library organizer"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "mutagen>=1.47",
+    "questionary>=2.1",
+    "requests>=2.32",
+    "shtab>=1.14",
+    "yt-dlp[default]>=2026.12.12",
+]
+
+[project.scripts]
+ymd = "ymd.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

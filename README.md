@@ -16,7 +16,7 @@ For every release, `ymd` creates:
 ```
 
 - Audio is YouTube's Opus stream remuxed losslessly into Ogg Opus (`.opus`).
-  If only an AAC stream is available, the `.m4a` is kept instead.
+  With `--format m4a`, or if only an AAC stream is available, the file is `.m4a`.
 - Tags: title, track artist, album artist, album, track/disc numbers, date,
   YouTube URL, embedded front cover, and `LYRICS` (Vorbis comment).
 - `cover.jpg` is a 1200×1200 JPEG saved both in the folder and embedded in
@@ -44,12 +44,13 @@ Any synced source wins over unsynced lyrics. Change the order with
 
 ```sh
 cd ~/git/ymd
-cargo build --release
-install -m 755 target/release/ymd ~/.cargo/bin/ymd
+uv tool install .
 ```
 
-Runtime requirements: `yt-dlp` (found in `PATH`, or via `uvx yt-dlp`), `ffmpeg`,
-and `ffprobe`.
+This installs yt-dlp along with `ymd`. `ffmpeg` must be in `PATH`. When YouTube
+changes something and downloads break, update yt-dlp with `uv tool upgrade ymd`.
+
+yt-dlp runs inside `ymd` and still reads your yt-dlp configuration file.
 
 ## Usage
 
@@ -103,7 +104,9 @@ Supported inputs include:
 
 `ymd` generates completions for bash, zsh, fish, elvish, PowerShell, and
 nushell. All subcommands, options, and enum values are included; file and
-directory options use the shell's dynamic filesystem completion.
+directory options use the shell's own filesystem completion. The scripts are
+static: pressing Tab never starts `ymd`, so re-run `install-completions` after
+updating to a version with new options.
 
 ```sh
 # Print a completion script
@@ -115,3 +118,11 @@ ymd install-completions --shell zsh
 
 For zsh, make sure the containing directory is in `fpath` before `compinit`
 (for example `fpath=(~/.local/share/zsh/site-functions $fpath)`).
+
+## Development
+
+```sh
+uv sync
+uv run pytest
+uv run ymd --help
+```
