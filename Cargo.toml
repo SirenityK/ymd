@@ -1,0 +1,20 @@
+[package]
+name = "ymd"
+version = "0.1.0"
+edition = "2024"
+description = "YouTube Music downloader and music-library organizer"
+
+[dependencies]
+anyhow = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+clap = { version = "4", features = ["derive", "env"] }
+clap_complete = "4"
+clap_complete_nushell = "4"
+inquire = { version = "0.9", default-features = false, features = ["crossterm"] }
+lofty = "0.26"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "gzip", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+urlencoding = "2"
+walkdir = "2"
