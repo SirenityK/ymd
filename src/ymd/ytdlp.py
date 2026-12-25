@@ -136,6 +136,14 @@ def resolve_video(url, cookies, verbose):
     return info
 
 
+def channel_id(url):
+    """The channel id behind a channel URL such as youtube.com/@handle."""
+    info = _resolve(url, ["--flat-playlist", "--playlist-items", "0"], None, False)
+    if not info.get("channel_id"):
+        raise YmdError(f"could not find a channel id for {url}")
+    return info["channel_id"]
+
+
 def download(urls, staging, cookies, audio_format, verbose, *, playlist_items=None,
              no_playlist=False):
     """Downloads into `staging` and returns yt-dlp's stderr. Errors on single

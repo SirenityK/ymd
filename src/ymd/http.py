@@ -13,19 +13,10 @@ TIMEOUT = 30
 _local = threading.local()
 
 
-def request(method, url, **kwargs):
+def get(url, **kwargs):
     session = getattr(_local, "session", None)
     if session is None:
         session = _local.session = requests.Session()
         session.headers["User-Agent"] = USER_AGENT
         session.cookies.set_policy(DefaultCookiePolicy(allowed_domains=[]))
-    kwargs.setdefault("timeout", TIMEOUT)
-    return session.request(method, url, **kwargs)
-
-
-def get(url, **kwargs):
-    return request("GET", url, **kwargs)
-
-
-def post(url, **kwargs):
-    return request("POST", url, **kwargs)
+    return session.get(url, timeout=TIMEOUT, **kwargs)

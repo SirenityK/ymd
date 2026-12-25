@@ -10,6 +10,7 @@ dependencies = [
     "requests>=2.32",
     "shtab>=1.14",
     "yt-dlp[default]>=2026.12.12",
+    "ytmusicapi>=1.12.5",
 ]
 
 [project.scripts]

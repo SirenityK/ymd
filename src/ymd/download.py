@@ -8,10 +8,10 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, fields
 
-from ymd import YmdError, innertube, lyrics, ytdlp
+from ymd import YmdError, lyrics, ytdlp, ytmusic
 from ymd.media import (
-    best_thumbnail, download_cover, extract_video_id, format_release_date, info_cover_url,
-    move_file, prepare_audio_file, read_existing_id, release_artist_from_info, sanitize_component,
+    best_thumbnail, clean_playlist_title, download_cover, extract_video_id, format_release_date,
+    info_cover_url, move_file, prepare_audio_file, read_existing_id, release_artist_from_info, sanitize_component,
     scan_existing_ids, strip_topic, track_artist_from_info, write_tags,
 )
 
@@ -122,7 +122,7 @@ class Downloader:
         if channel_id := path_after(url, "/channel/UC") or path_after(url, "/browse/UC"):
             return self.discography_releases(f"UC{channel_id}")
         if handle := youtube_handle(url):
-            return self.discography_releases(innertube.channel_id_from_handle(handle))
+            return self.discography_releases(ytdlp.channel_id(f"https://www.youtube.com/@{handle}"))
         if playlist_id := query_parameter(url, "list"):
             return [playlist_release(playlist_id)]
         if video_id := extract_video_id(url):
@@ -134,22 +134,22 @@ class Downloader:
         raise YmdError(f"unsupported URL: {url}")
 
     def discography_releases(self, channel_id):
-        # Artists with few releases get no "More" link to this page, but it exists anyway.
-        artist, items = innertube.discography(f"MPAD{channel_id}")
+        artist, items = ytmusic.discography(channel_id)
         releases = []
         for item in items:
-            if not release_type_allowed(item.release_type, self.args.release_types):
+            if not release_type_allowed(item.get("type"), self.args.release_types):
                 continue
-            if item.playlist_id:
-                release = playlist_release(item.playlist_id)
-            elif item.browse_id:
-                release = Release(
-                    f"https://music.youtube.com/browse/{item.browse_id}", f"browse:{item.browse_id}"
-                )
+            if item.get("playlistId"):
+                release = playlist_release(item["playlistId"])
             else:
-                continue
-            release.title, release.artist, release.year = item.title, artist, item.year
-            release.release_type, release.cover_url = item.release_type, item.cover_url
+                browse_id = item["browseId"]
+                release = Release(
+                    f"https://music.youtube.com/browse/{browse_id}", f"browse:{browse_id}"
+                )
+            release.title, release.artist = item["title"], artist
+            release.year = int(item["year"]) if item.get("year") else None
+            release.release_type = item.get("type")
+            release.cover_url = best_thumbnail(item.get("thumbnails"))
             releases.append(release)
         return releases
 
@@ -168,7 +168,7 @@ class Downloader:
         else:
             flat = ytdlp.resolve_flat(release.source_url, args.cookies, args.verbose)
             artist = args.artist or release.artist or infer_flat_artist(flat) or "Unknown Artist"
-            album = args.album or release.title or innertube.clean_playlist_title(
+            album = args.album or release.title or clean_playlist_title(
                 flat.title or "Unknown Album"
             )
             year = release.year

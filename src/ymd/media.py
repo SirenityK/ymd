@@ -53,8 +53,9 @@ def truncate_utf8(value, max_bytes):
     return data[:max_bytes].decode(errors="ignore").rstrip()
 
 
-def strip_playlist_prefix(title):
-    return PLAYLIST_PREFIX.sub("", title, count=1).strip()
+def clean_playlist_title(title):
+    """Drops the prefix YouTube Music adds to playlist pages ("Album - Zanmu")."""
+    return PLAYLIST_PREFIX.sub("", title, count=1).strip() or title.strip()
 
 
 def extract_video_id(text):

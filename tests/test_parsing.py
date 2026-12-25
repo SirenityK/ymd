@@ -1,15 +1,15 @@
 import pytest
 
-from ymd import YmdError
+from ymd import YmdError, ytmusic
+from ymd.cli import parse_args
 from ymd.download import (
-    fnv1a64, infer_flat_artist, path_after, query_parameter, release_type_allowed, youtube_handle,
+    Downloader, fnv1a64, infer_flat_artist, path_after, query_parameter, release_type_allowed, youtube_handle,
 )
-from ymd.innertube import clean_playlist_title, parse_subtitle
 from ymd.lyrics import (
     LyricsQuery, LyricsResult, format_lrc, is_instrumental_title, synced_timing, title_candidates,
     ttml_to_lrc,
 )
-from ymd.media import best_thumbnail, format_release_date, sanitize_component
+from ymd.media import best_thumbnail, clean_playlist_title, format_release_date, sanitize_component
 from ymd.ytdlp import parse_flat_playlist
 
 
@@ -58,10 +58,26 @@ def test_empty_playlist_is_an_error():
         parse_flat_playlist({"entries": []})
 
 
-def test_parses_discography_subtitles():
-    assert parse_subtitle("Single • 2026") == ("Single", 2026)
-    assert parse_subtitle("Album • 2022") == ("Album", 2022)
-    assert parse_subtitle("") == (None, None)
+def test_discography_releases(monkeypatch):
+    monkeypatch.setattr(ytmusic, "discography", lambda channel_id: ("Ado", [
+        {"title": "Odo", "type": "Single", "year": "2021", "playlistId": "OLAK5uy_a", "browseId": "MPREb_a"},
+        {"title": "Zanmu", "type": "Album", "year": "2024", "playlistId": None, "browseId": "MPREb_b"},
+        {"title": "Untyped", "browseId": "MPREb_c"},
+    ]))
+    downloader = Downloader(parse_args(["download", "--release-types", "single,album"]))
+    single, album = downloader.classify_input("https://music.youtube.com/channel/UCado")
+    assert (single.dedupe_key, single.artist, single.year) == ("playlist:OLAK5uy_a", "Ado", 2021)
+    assert album.source_url == "https://music.youtube.com/browse/MPREb_b"
+
+
+def test_ytmusicapi_parser_errors_are_reported(monkeypatch):
+    class Broken:
+        def get_artist_albums(self, *args, **kwargs):
+            raise KeyError("contents")
+
+    monkeypatch.setattr(ytmusic._local, "client", Broken(), raising=False)
+    with pytest.raises(YmdError, match="KeyError"):
+        ytmusic.discography("UCado")
 
 
 def test_cleans_playlist_titles():

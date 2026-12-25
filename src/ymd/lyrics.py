@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 import requests
 
-from ymd import YmdError, http, innertube
+from ymd import YmdError, http, ytmusic
 
 UNISON_API = "https://unison.betterlyrics.org/lyrics"
 LRCLIB_API = "https://lrclib.net/api"
@@ -308,7 +308,7 @@ def _fetch_ytmusic(query, verbose):
     if not query.video_id:
         return None
     try:
-        text = innertube.ytmusic_lyrics(query.video_id)
+        text = ytmusic.plain_lyrics(query.video_id)
     except YmdError as error:
         if verbose:
             print(f"  youtube-music lyrics: {error}", file=sys.stderr)

@@ -34,8 +34,8 @@ Lyrics are fetched in priority order, inspired by
    LRC.
 2. **LRCLIB** (`lrclib.net`) — exact and search lookups, preferring synced
    lyrics, matching duration, and original-script lyrics over romanizations.
-3. **YouTube Music** — the lyrics supplied by YouTube Music (unsynced), via the
-   InnerTube API.
+3. **YouTube Music** — the lyrics supplied by YouTube Music (unsynced), via
+   [ytmusicapi](https://github.com/sigma67/ytmusicapi).
 
 Any synced source wins over unsynced lyrics. Change the order with
 `--lyrics-order`, or disable lyrics with `--no-lyrics`.
@@ -48,7 +48,8 @@ uv tool install .
 ```
 
 This installs yt-dlp along with `ymd`. `ffmpeg` must be in `PATH`. When YouTube
-changes something and downloads break, update yt-dlp with `uv tool upgrade ymd`.
+changes something and `ymd` breaks, `uv tool upgrade ymd` updates yt-dlp and
+ytmusicapi.
 
 yt-dlp runs inside `ymd` and still reads your yt-dlp configuration file.
 
