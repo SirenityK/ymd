@@ -107,10 +107,13 @@ def strip_topic(name):
 
 
 def release_artist_from_info(info, fallback):
-    for key in ("album_artist", "creator", "channel", "uploader", "artist"):
-        if (info.get(key) or "").strip():
-            return strip_topic(info[key])
-    return fallback
+    names = [
+        info.get("album_artist"),
+        # First credited artist, so collaborations do not get an "A, B" folder.
+        *(info.get("artists") or [])[:1],
+        *(info.get(key) for key in ("creator", "channel", "uploader", "artist")),
+    ]
+    return next((strip_topic(name) for name in names if name and name.strip()), fallback)
 
 
 def track_artist_from_info(info, fallback):
@@ -344,7 +347,8 @@ def read_existing_id(path):
 def walk_audio_files(directory, max_depth=None):
     for root, directories, names in os.walk(directory):
         root = Path(root)
-        directories.sort()
+        # Files left in ymd's staging directories are not part of the library yet.
+        directories[:] = sorted(d for d in directories if not d.startswith(".ymd-resume-"))
         if max_depth is not None and len(root.relative_to(directory).parts) + 1 >= max_depth:
             directories.clear()
         for name in sorted(names):
@@ -353,10 +357,10 @@ def walk_audio_files(directory, max_depth=None):
                 yield path
 
 
-def scan_existing_ids(directory):
+def scan_existing_ids(directory, max_depth=4):
     """Maps the YouTube video id of each track below `directory` to its path."""
     found = {}
-    for path in walk_audio_files(directory, max_depth=4):
+    for path in walk_audio_files(directory, max_depth):
         if video_id := read_existing_id(path):
             found.setdefault(video_id, path)
     return found

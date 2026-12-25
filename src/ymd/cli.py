@@ -16,6 +16,7 @@ FORMATS = {
     "m4a": "AAC/M4A, selected when YouTube offers an AAC stream",
 }
 LYRICS_PROVIDERS = ("unison", "lrclib", "ytmusic")
+SOURCES = ("song", "upload")
 RELEASE_TYPES = ("single", "album", "ep", "other")
 SHELLS = ("bash", "zsh", "fish", "elvish", "powershell", "nushell")
 
@@ -113,12 +114,16 @@ def build_parser():
                    help="Netscape cookies file passed to yt-dlp (env: YMD_COOKIES)")
     p.add_argument("--format", choices=tuple(FORMATS), default="opus",
                    help="Preferred audio format (default: opus, remuxed losslessly from YouTube's Opus stream)")
+    p.add_argument("--source", choices=SOURCES, default=os.environ.get("YMD_SOURCE") or "song",
+                   help="For video links and user playlists: download the matching song, or the "
+                        "upload exactly as listed (env: YMD_SOURCE, default: song)")
     p.add_argument("--release-types", action=ExtendOverDefault, type=comma_list(RELEASE_TYPES),
                    choices=CommaChoices(RELEASE_TYPES), default=[], metavar="TYPE",
                    help="Only expand releases of these types from artist discography pages "
                         "(comma separated: single, album, ep, other)")
     p.add_argument("-i", "--interactive", action="store_true",
-                   help="Choose which releases to download from a searchable checkbox list")
+                   help="Choose which releases to download from a searchable checkbox list, and "
+                        "song, upload or skip for each video in a user playlist")
     add_lyrics_order(p)
     p.add_argument("--no-lyrics", action="store_true", help="Do not fetch lyrics")
     p.add_argument("--force", action="store_true", help="Redownload and retag existing tracks")
@@ -167,6 +172,8 @@ def parse_args(argv=None):
             extra = []
     if extra:
         parser.error(f"unrecognized arguments: {' '.join(extra)}")
+    if args.command == "download" and args.source not in SOURCES:  # argparse trusts defaults
+        parser.error(f"invalid YMD_SOURCE: {args.source!r} (choose from {', '.join(SOURCES)})")
     return args
 
 

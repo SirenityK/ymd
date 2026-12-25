@@ -3,10 +3,11 @@
 import re
 import shutil
 import sys
+import threading
 import traceback
-from collections import Counter
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields, replace
 
 from ymd import YmdError, lyrics, ytdlp, ytmusic
 from ymd.media import (
@@ -14,6 +15,7 @@ from ymd.media import (
     info_cover_url, move_file, prepare_audio_file, read_existing_id, release_artist_from_info, sanitize_component,
     scan_existing_ids, strip_topic, track_artist_from_info, write_tags,
 )
+from ymd.playlist import playlist_path, read_earlier, write_playlist
 
 
 @dataclass
@@ -26,6 +28,7 @@ class Release:
     release_type: str | None = None
     cover_url: str | None = None
     direct_video: bool = False
+    user_playlist: bool = False  # a mix of unrelated tracks, not an album
 
     @property
     def label(self):
@@ -47,6 +50,17 @@ class Summary:
 
 
 @dataclass
+class Choice:
+    """What to download for a video link or an entry of a user playlist."""
+
+    entry: ytdlp.FlatEntry
+    id: str | None  # None: nothing
+    picked: bool = False  # by hand, now or in an earlier run
+    reason: str = "no matching song on YouTube Music"  # why id is None
+    options: list = field(default_factory=list)  # (label, Track or None) to pick from with -i
+
+
+@dataclass
 class Target:
     """Where a release goes and the tags its tracks share."""
 
@@ -63,6 +77,8 @@ class Target:
 class Downloader:
     def __init__(self, args):
         self.args = args
+        self.files = {}  # video id -> library file; only filled for user playlists
+        self.video_locks = defaultdict(threading.Lock)
 
     def run(self):
         args = self.args
@@ -78,18 +94,21 @@ class Downloader:
         releases = list(unique.values())
         if not releases:
             raise YmdError("the supplied URLs produced no downloadable releases")
-        if args.interactive:
+        picks_tracks = args.interactive and any(r.direct_video or r.user_playlist for r in releases)
+        if args.interactive and not (picks_tracks and len(releases) == 1):
             releases = pick_releases(releases)
             if not releases:
                 print("Nothing selected.")
                 return
         print(f"Resolved {len(releases)} unique release(s) from {len(urls)} input URL(s).")
+        if any(release.user_playlist for release in releases):
+            self.files = scan_existing_ids(args.library, max_depth=None)
 
         def job(numbered):
             position, release = numbered
             progress = f"[{position}/{len(releases)}]"
             try:
-                return self.process_release(release, progress)
+                return self.process(release, progress)
             except Exception as error:  # one bad release must not stop the others
                 print(f"{progress} failed: {release.label}\n  {error}", file=sys.stderr)
                 if args.verbose and not isinstance(error, YmdError):
@@ -97,7 +116,8 @@ class Downloader:
                 return Summary(failed=1)
 
         summary = Summary()
-        if args.jobs == 1 or len(releases) == 1:
+        # Picking tracks needs the terminal for itself.
+        if args.jobs == 1 or len(releases) == 1 or picks_tracks:
             for numbered in enumerate(releases, 1):
                 summary.add(job(numbered))
         else:
@@ -124,7 +144,9 @@ class Downloader:
         if handle := youtube_handle(url):
             return self.discography_releases(ytdlp.channel_id(f"https://www.youtube.com/@{handle}"))
         if playlist_id := query_parameter(url, "list"):
-            return [playlist_release(playlist_id)]
+            release = playlist_release(playlist_id)
+            release.user_playlist = not playlist_id.startswith("OLAK5uy_")
+            return [release]
         if video_id := extract_video_id(url):
             return [Release(url, f"video:{video_id}", direct_video=True)]
         if browse_id := path_after(url, "/browse/"):
@@ -153,9 +175,132 @@ class Downloader:
             releases.append(release)
         return releases
 
+    # --- songs behind videos -----------------------------------------------
+
+    def process(self, release, progress):
+        """Settles which songs to download, then files them."""
+        if release.direct_video:
+            return self.process_video(release, progress)
+        if release.user_playlist:
+            return self.process_user_playlist(release, progress)
+        return self.process_release(release, progress)
+
+    def process_video(self, release, progress):
+        video_id = extract_video_id(release.source_url)
+        [choice] = self.choose([ytdlp.FlatEntry(1, video_id)], {})
+        if choice.picked and choice.id is None:
+            print(f"{progress} skipped: {release.label}")
+            return Summary(skipped=1)
+        if choice.id is None:
+            print(f"{progress} {choice.reason}; taking the video as it is")
+        elif choice.id != video_id:
+            print(f"{progress} using the song {choice.id} instead of {video_id}")
+            release = video_release(choice.id)
+        with self.video_locks[choice.id or video_id]:
+            return self.process_release(release, progress)
+
+    def process_user_playlist(self, release, progress):
+        args = self.args
+        flat = ytdlp.resolve_flat(release.source_url, args.cookies, args.verbose)
+        name = clean_playlist_title(flat.title or "Playlist")
+        total = len(flat.entries)
+        print(f"{progress} {name} ({total} track(s))")
+        earlier = read_earlier(playlist_path(args.library, name, release.source_url))
+        choices = self.choose(flat.entries, earlier)
+
+        def save():
+            if not (args.dry_run or args.album):
+                write_playlist(args.library, name, release.source_url, choices, self.files)
+
+        if args.interactive:
+            save()  # keeps the picks if the downloads are interrupted
+        stats = Summary()
+        for number, choice in enumerate(choices, 1):
+            step = f"[{number}/{total}]"
+            title = choice.entry.title or choice.entry.id
+            if choice.id is None and choice.picked:
+                stats.skipped += 1
+                print(f"{step} skipped: {title}")
+            elif choice.id is None:
+                stats.failed += 1
+                print(f"{step} failed: {title}\n  {choice.reason}", file=sys.stderr)
+            else:
+                if choice.id != choice.entry.id:
+                    print(f"{step} {title}: using {choice.id} instead of {choice.entry.id}")
+                if not args.album:
+                    stats.add(self.process_entry(choice.id, title, step))
+        if args.album:
+            entries = [replace(c.entry, id=c.id, url=None) for c in choices if c.id]
+            # "nested" makes yt-dlp fetch each entry by its id, not by playlist position.
+            flat = replace(flat, entries=entries, nested=True)
+            if entries:
+                stats.add(self.process_release(release, progress, flat))
+        save()
+        return stats
+
+    def process_entry(self, video_id, title, step):
+        """Files one playlist track under its own artist and album."""
+        with self.video_locks[video_id]:
+            if video_id in self.files and not self.args.force:
+                print(f"{step} {title}: already in the library")
+                return Summary(skipped=1)
+            try:
+                return self.process_release(video_release(video_id), step)
+            except Exception as error:  # one bad track must not stop the others
+                print(f"{step} failed: {title}\n  {error}", file=sys.stderr)
+                if self.args.verbose and not isinstance(error, YmdError):
+                    traceback.print_exc()
+                return Summary(failed=1)
+
+    def choose(self, entries, earlier):
+        """Decides what to download for each entry; `earlier` comes from read_earlier()."""
+        pool = ThreadPoolExecutor(4)
+        choices = list(pool.map(lambda entry: self.look_up(entry, earlier), entries))
+        pool.shutdown()
+        offered = [choice for choice in choices if choice.options]
+        if offered:
+            for choice, picked in zip(offered, pick_tracks(offered)):
+                choice.id, choice.picked = picked, True
+        return choices
+
+    def look_up(self, entry, earlier):
+        interactive, upload = self.args.interactive, self.args.source == "upload"
+        earlier = Choice(entry, *earlier[entry.id]) if entry.id in earlier else None
+        found = None
+        if earlier and not earlier.picked:  # only of use when the lookup fails
+            found, earlier = earlier, None
+        if earlier and not interactive:
+            return earlier
+        if not interactive and upload:
+            return Choice(entry, entry.id)
+        try:
+            match = ytmusic.match_song(entry.id, entry.title, entry.channel or entry.uploader)
+        except YmdError as error:
+            if upload:
+                return earlier or Choice(entry, entry.id)
+            return earlier or found or Choice(entry, None, reason=str(error))
+        song, listed = match.song, match.listed
+        choice = Choice(entry, entry.id if upload else song and song.id)
+        if not interactive or (song and song.id == entry.id):
+            return choice
+        if song:
+            choice.options.append(("song", song))
+        else:
+            choice.options += [("search result", track) for track in match.candidates[:5]]
+        if listed:
+            choice.options.append(("upload", listed))
+        if not choice.options:
+            return earlier or choice
+        if earlier and earlier.id and all(t.id != earlier.id for _, t in choice.options):
+            choice.options.insert(0, ("earlier pick", ytmusic.Track(earlier.id, earlier.id)))
+        choice.options.append(("skip", None))
+        if earlier:
+            choice.id = earlier.id
+        return choice
+
     # --- releases ----------------------------------------------------------
 
-    def process_release(self, release, progress):
+    def process_release(self, release, progress, flat=None):
         args = self.args
         if release.direct_video:
             info = ytdlp.resolve_video(release.source_url, args.cookies, args.verbose)
@@ -166,7 +311,7 @@ class Downloader:
             cover_url = info_cover_url(info)
             flat = ytdlp.FlatPlaylist(title, [ytdlp.FlatEntry(1, info["id"], title)])
         else:
-            flat = ytdlp.resolve_flat(release.source_url, args.cookies, args.verbose)
+            flat = flat or ytdlp.resolve_flat(release.source_url, args.cookies, args.verbose)
             artist = args.artist or release.artist or infer_flat_artist(flat) or "Unknown Artist"
             album = args.album or release.title or clean_playlist_title(
                 flat.title or "Unknown Album"
@@ -318,6 +463,7 @@ class Downloader:
         )
         move_file(prepared, destination)
         track.remove()
+        self.files[track.id] = destination
 
         sidecar = destination.with_suffix(".lrc")
         old = target.existing.get(track.id)
@@ -334,6 +480,12 @@ class Downloader:
 def playlist_release(playlist_id):
     return Release(
         f"https://music.youtube.com/playlist?list={playlist_id}", f"playlist:{playlist_id}"
+    )
+
+
+def video_release(video_id):
+    return Release(
+        f"https://music.youtube.com/watch?v={video_id}", f"video:{video_id}", direct_video=True
     )
 
 
@@ -358,9 +510,13 @@ def collect_urls(args):
     return [url for url in urls if url]
 
 
-def pick_releases(releases):
+def require_terminal():
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         raise YmdError("interactive selection failed (-i needs a terminal)")
+
+
+def pick_releases(releases):
+    require_terminal()
     import questionary
 
     choices = [
@@ -375,6 +531,71 @@ def pick_releases(releases):
         instruction="(↑↓ move, space toggle, type to search, ctrl-a all, enter download, ctrl-c cancel)",
     ).ask()
     return [releases[index] for index in sorted(picked or [])]
+
+
+def pick_tracks(choices):
+    """Lets the user switch each choice between its options, starting at its id.
+    Returns the picked ids, None for the ones to skip."""
+    require_terminal()
+    from prompt_toolkit import Application
+    from prompt_toolkit.key_binding import KeyBindings
+    from prompt_toolkit.layout import FormattedTextControl, Layout, ScrollOffsets, Window
+
+    ids = [[track and track.id for _, track in choice.options] for choice in choices]
+    # A dead upload cannot be offered, so its id may not be among the options: skip it.
+    selected = [
+        row.index(choice.id) if choice.id in row else len(row) - 1
+        for row, choice in zip(ids, choices)
+    ]
+    current = 0
+
+    def render():
+        text = [("bold", "Download what? "),
+                ("", "(↑↓ track, ←→ change, enter download, ctrl-c cancel)\n")]
+        for index, choice in enumerate(choices):
+            title = choice.entry.title or choice.entry.id
+            if index != current:
+                label, track = choice.options[selected[index]]
+                text.append(("", f"  {title}  → {label}{f': {track}' if track else ''}\n"))
+                continue
+            text.append(("bold", f"❯ {title}\n"))
+            for option, (label, track) in enumerate(choice.options):
+                active = option == selected[index]
+                if active:
+                    text.append(("[SetCursorPosition]", ""))
+                line = f"    {'●' if active else '○'} {label:<13} {track or ''}".rstrip()
+                text.append(("bold" if active else "", f"{line}\n"))
+        return text
+
+    keys = KeyBindings()
+
+    @keys.add("up")
+    @keys.add("down")
+    def _(event):
+        nonlocal current
+        step = -1 if event.key_sequence[0].key == "up" else 1
+        current = (current + step) % len(choices)
+
+    @keys.add("left")
+    @keys.add("right")
+    def _(event):
+        step = -1 if event.key_sequence[0].key == "left" else 1
+        selected[current] = (selected[current] + step) % len(ids[current])
+
+    @keys.add("enter")
+    def _(event):
+        event.app.exit()
+
+    @keys.add("c-c")
+    def _(event):
+        event.app.exit(exception=KeyboardInterrupt)
+
+    window = Window(
+        FormattedTextControl(render, focusable=True, show_cursor=False),
+        scroll_offsets=ScrollOffsets(top=8, bottom=8),
+    )
+    Application(Layout(window), key_bindings=keys).run()
+    return [row[option] for row, option in zip(ids, selected)]
 
 
 def infer_flat_artist(flat):

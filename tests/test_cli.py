@@ -42,6 +42,18 @@ def test_environment_defaults(monkeypatch):
     assert (args.library, args.cookies) == (Path("/music"), Path("/cookies.txt"))
 
 
+def test_source_default(monkeypatch, capsys):
+    monkeypatch.delenv("YMD_SOURCE", raising=False)
+    assert parse_args(["download"]).source == "song"
+    monkeypatch.setenv("YMD_SOURCE", "upload")
+    assert parse_args(["download"]).source == "upload"
+    assert parse_args(["download", "--source", "song"]).source == "song"
+    monkeypatch.setenv("YMD_SOURCE", "nope")
+    with pytest.raises(SystemExit):
+        parse_args(["download"])
+    assert "YMD_SOURCE" in capsys.readouterr().err
+
+
 def test_parsing_loads_no_heavy_modules():
     code = (
         "import sys; from ymd.cli import parse_args; parse_args(['download', 'x']);"

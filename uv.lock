@@ -763,6 +763,7 @@ version = "0.2.0"
 source = { editable = "." }
 dependencies = [
     { name = "mutagen" },
+    { name = "prompt-toolkit" },
     { name = "questionary" },
     { name = "requests" },
     { name = "shtab" },
@@ -778,6 +779,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "mutagen", specifier = ">=1.47" },
+    { name = "prompt-toolkit", specifier = ">=3.0" },
     { name = "questionary", specifier = ">=2.1" },
     { name = "requests", specifier = ">=2.32" },
     { name = "shtab", specifier = ">=1.14" },

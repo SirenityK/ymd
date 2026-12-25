@@ -73,6 +73,9 @@ ymd download --release-types single 'https://music.youtube.com/browse/MPADUC...'
 ymd download -i 'https://music.youtube.com/@c418' -o ~/Music
 ymd download -i --release-types album,ep 'https://music.youtube.com/@c418' -o ~/Music
 
+# Choose between song, upload and skip for each video in a playlist
+ymd download -i 'https://music.youtube.com/playlist?list=PL...' -o ~/Music
+
 # Add or refresh lyrics for files already in the library
 ymd lyrics ~/Music/Ado
 
@@ -92,6 +95,26 @@ If a cookies file is supplied but yt-dlp reports the session as invalid or
 rate-limited, `ymd` automatically retries without cookies. Instrumental tracks
 (titles containing Instrumental / Off Vocal / Karaoke) are left without lyrics,
 and `ymd lyrics` cleans any stale lyric files from them.
+
+## Songs, videos and playlists
+
+`ymd` downloads songs, not videos. A video link or playlist entry (music video,
+fan upload, or dead id) is swapped for the Songs result with the same title and
+artist; a live video or remix is not swapped for the studio song. In a playlist,
+an entry with no such song is reported and skipped; a direct video link is
+downloaded as it is.
+
+`--source upload` (or `YMD_SOURCE=upload`) downloads exactly the listed videos
+instead. With `-i`, you choose for each video: ←→ switches between the song (or
+the top Songs results when none matches), the upload, and skip.
+
+User playlists (anything that is not an album's `OLAK5uy_...` list) are filed
+track by track, under each track's own `<Artist>/<Album>/`, and listed in
+`<library>/Playlists/<name>.m3u8` (playlist order, relative paths; unavailable
+tracks are noted as comments). Tracks already anywhere in the library are not
+downloaded again. Choices made with `-i` are recorded in that file and reused by
+later runs, whatever `--source` says; run with `-i` again to change them. Pass
+`--album` to keep a playlist together in one folder, without an `.m3u8`.
 
 Supported inputs include:
 
