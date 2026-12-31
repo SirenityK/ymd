@@ -2,6 +2,7 @@
 
 import re
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 
@@ -63,7 +64,53 @@ def discography(channel_id):
         # Artists with few releases get no link to their MPAD page, but it exists
         # anyway and lists every type of release when called without params.
         releases = client.get_artist_albums(f"MPAD{channel_id}", params="", limit=None)
-        return client.get_artist(channel_id).get("name") or "Unknown Artist", releases
+        artist = client.get_artist(channel_id).get("name") or "Unknown Artist"
+    # The artist page shows one edition of each release; deluxe editions and the
+    # like are only linked from that edition's own page.
+    with ThreadPoolExecutor(4) as pool:
+        albums = list(pool.map(_album, (item["browseId"] for item in releases)))
+        others = {
+            other["browseId"]: other
+            for album in albums for other in album.get("other_versions") or []
+        }
+        for item in releases:
+            others.pop(item["browseId"], None)
+        other_albums = list(pool.map(_album, others))
+    listed = [
+        {**item, "tracks": album.get("trackCount"), "isExplicit": album.get("isExplicit")}
+        for item, album in zip(releases, albums)
+    ]
+    hidden = [
+        {**other, "year": album.get("year"), "tracks": album.get("trackCount"),
+         "playlistId": album.get("audioPlaylistId")}
+        for other, album in zip(others.values(), other_albums)
+    ]
+    return artist, merge_editions(listed, hidden)
+
+
+def merge_editions(listed, hidden):
+    """Adds the hidden editions to the listed releases, one per title and type: the
+    one with the most tracks, then the explicit one, then the listed one."""
+    def key(item):
+        return item["title"].casefold(), item.get("type")
+
+    def rank(item):
+        return item.get("tracks") or 0, bool(item.get("isExplicit"))
+
+    releases = list(listed)
+    positions = {key(item): position for position, item in enumerate(releases)}
+    for item in hidden:
+        position = positions.setdefault(key(item), len(releases))
+        if position == len(releases):
+            releases.append(item)
+        elif rank(item) > rank(releases[position]):
+            releases[position] = item
+    return releases
+
+
+def _album(browse_id):
+    with _client(f"get the release {browse_id}") as client:
+        return client.get_album(browse_id)
 
 
 def plain_lyrics(video_id):

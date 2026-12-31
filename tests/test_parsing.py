@@ -179,3 +179,18 @@ def test_prefers_square_thumbnails():
     )
     assert best_thumbnail([wide]) == wide["url"]
     assert best_thumbnail([]) is None
+
+
+def test_merge_editions():
+    def release(id, title, tracks, explicit=False, type="Album"):
+        return {"browseId": id, "title": title, "tracks": tracks, "isExplicit": explicit, "type": type}
+
+    listed = [release("a", "Cry Baby", 13), release("k", "K-12", 13), release("v", "VOID", 1)]
+    hidden = [
+        release("clean", "Cry Baby (Deluxe Edition)", 16),
+        release("explicit", "Cry Baby (Deluxe Edition)", 16, True),
+        release("k2", "K-12", 13),
+        release("v3", "VOID", 3),
+    ]
+    merged = ytmusic.merge_editions(listed, hidden)
+    assert [item["browseId"] for item in merged] == ["a", "k", "v3", "explicit"]
